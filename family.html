@@ -58,6 +58,11 @@
   .tstat.offline { color: var(--end); font-weight: 700; }
   .tstat.offline::before { background: var(--end); }
   .note.batwarn { color: var(--end); font-weight: 700; }
+  .toggle { background: var(--bg); color: var(--ink); border: 2px solid var(--line); }
+  .toggle.turnon { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .hrow { display: flex; align-items: center; gap: 12px; }
+  .hrow .status { margin-right: auto; }
+  .hoff { color: var(--end); font-weight: 700; }
   [hidden] { display: none !important; }
 </style>
 <script src="https://unpkg.com/@daily-co/daily-js@0.94.0/dist/daily.js"></script>
@@ -89,6 +94,14 @@
     <p class="note">A live, view-only copy. Nothing you tap there reaches the tablet. On a phone, turn it sideways.</p>
     <p class="note" id="tbat"></p>
     <p class="note" id="tver"></p>
+  </section>
+
+  <section class="card" id="helperCard" hidden>
+    <h2>"Ask a question" helper</h2>
+    <div class="hrow"><p class="status" id="hState"></p><button class="toggle" id="hToggle" type="button"></button></div>
+    <div class="hrow"><p class="status" id="cState"></p><button class="toggle" id="cToggle" type="button"></button></div>
+    <p class="note" id="hNote"></p>
+    <div class="row"><button class="del" id="hForget" type="button" style="margin-left:0">Forget what it remembers from earlier chats</button></div>
   </section>
 
   <section class="card">
@@ -146,6 +159,7 @@
     state = s;
     $('hello').textContent = 'Hi ' + s.me.name;
     renderTablet(s.tablet);
+    renderHelper(s.helper);
     renderCall(s.call);
     var list = s.messages;
     $('list').innerHTML = list.length ? list.map(function (m) {
@@ -175,6 +189,28 @@
     }
     renderVersion();
   }
+
+  // The helper's switches (only on Eric's and Jen's pages)
+  function renderHelper(h) {
+    $('helperCard').hidden = !h;
+    if (!h) return;
+    $('hState').innerHTML = h.on ? 'Button on their screen: <b>on</b>' : '<span class="hoff">Button on their screen: off</span>';
+    $('hToggle').textContent = h.on ? 'Turn off' : 'Turn on';
+    $('hToggle').className = 'toggle' + (h.on ? '' : ' turnon');
+    $('cState').innerHTML = h.checkin ? 'Daily check-in at ' + esc(h.checkinTime) + ': <b>on</b>' : '<span class="hoff">Daily check-in: off</span>';
+    $('cToggle').textContent = h.checkin ? 'Turn off' : 'Turn on';
+    $('cToggle').className = 'toggle' + (h.checkin ? '' : ' turnon');
+    $('cToggle').disabled = !h.on;
+    $('hNote').textContent = (h.keySet ? '' : 'Not set up yet: the OpenAI key is missing. ') +
+      'Talking time today: ' + h.minutesToday + ' of ' + h.dailyMinutes + ' minutes. Changes reach their screen within a minute.' +
+      (h.memory ? ' It remembers ' + h.memory + ' note' + (h.memory > 1 ? 's' : '') + ' from earlier chats.' : '');
+    $('hForget').hidden = !h.memory;
+  }
+  $('hToggle').addEventListener('click', function () { if (state && state.helper) run({ a: 'helper', what: state.helper.on ? 'off' : 'on' }); });
+  $('cToggle').addEventListener('click', function () { if (state && state.helper) run({ a: 'helper', what: state.helper.checkin ? 'checkin_off' : 'checkin_on' }); });
+  $('hForget').addEventListener('click', function () {
+    if (confirm('Forget the notes the helper keeps from earlier chats? It will still know everything in the helper notes doc.')) run({ a: 'helper', what: 'forget' });
+  });
 
   // Which version of the screen page the tablet runs, compared with the newest one published
   var newestVersion = '';
