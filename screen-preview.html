@@ -44,6 +44,8 @@
   .date .yr { font-size: 40px; font-weight: 700; }
   .offline { font-size: 26px; font-weight: 700; color: var(--s-end); margin-top: 8px; }
   .clock:has(#offline:not([hidden])) .yr { display: none; }   /* room for the notice without pushing the call buttons down */
+  .clock:has(#alarmNote:not([hidden])) .yr { display: none; }   /* same for the alarm note (2026-12-10: it pushed Call Eric off the bottom) */
+  .clock:has(#offline:not([hidden])) .alarmnote { display: none; }   /* both at once don't fit; the alarm still rings */
   .label { font-size: 28px; font-weight: 800; color: var(--s-ink); }
   /* Call buttons: one big solid button per person, in that person's color, well spaced */
   .calls { display: grid; gap: 12px; margin-top: auto; }
@@ -1716,7 +1718,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-09.205358';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-10.081933';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
