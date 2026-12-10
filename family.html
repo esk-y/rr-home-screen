@@ -63,6 +63,14 @@
   .hrow { display: flex; align-items: center; gap: 12px; }
   .hrow .status { margin-right: auto; }
   .hoff { color: var(--end); font-weight: 700; }
+  .afields { display: flex; flex-wrap: wrap; gap: 12px; }
+  .afields label { display: grid; gap: 4px; font-size: .9rem; color: var(--muted); }
+  .afields input, .afields select, #aLabel { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+  #aLabel { width: 100%; box-sizing: border-box; }
+  .alarmrow { display: flex; align-items: baseline; gap: 10px; padding-block: 10px; border-top: 1px solid var(--line); }
+  .alarmrow:first-child { border-top: 0; padding-top: 0; }
+  .alarmrow .atext { display: grid; gap: 2px; margin-right: auto; }
+  .alarmrow .atext b { font-size: 1.05rem; }
   [hidden] { display: none !important; }
 </style>
 <script src="https://unpkg.com/@daily-co/daily-js@0.94.0/dist/daily.js"></script>
@@ -102,6 +110,19 @@
     <div class="hrow"><p class="status" id="cState"></p><button class="toggle" id="cToggle" type="button"></button></div>
     <p class="note" id="hNote"></p>
     <div class="row"><button class="del" id="hForget" type="button" style="margin-left:0">Forget what it remembers from earlier chats</button></div>
+  </section>
+
+  <section class="card" id="alarmCard" hidden>
+    <h2>Alarms on their screen</h2>
+    <div id="alarmList"></div>
+    <div class="afields">
+      <label>Time<input type="time" id="aTime" value="07:00"></label>
+      <label>Repeat<select id="aRepeat"><option value="once">One time</option><option value="daily">Every day</option><option value="weekdays">Weekdays (Mon&ndash;Fri)</option></select></label>
+      <label id="aDayWrap">Day<input type="date" id="aDay"></label>
+    </div>
+    <input type="text" id="aLabel" maxlength="60" placeholder="Note shown with it (optional), e.g. Dr. Linder at 9:30">
+    <div class="row"><span class="count"></span><button class="send" id="aAdd" type="button">Add alarm</button></div>
+    <p class="note">It rings loudly on their screen until someone taps "I'm up". If nobody does within 10 minutes, you and Jen get an alert. They can also ask the helper to set or cancel an alarm.</p>
   </section>
 
   <section class="card">
@@ -160,6 +181,7 @@
     $('hello').textContent = 'Hi ' + s.me.name;
     renderTablet(s.tablet);
     renderHelper(s.helper);
+    renderAlarms(s.alarms);
     renderCall(s.call);
     var list = s.messages;
     $('list').innerHTML = list.length ? list.map(function (m) {
@@ -210,6 +232,39 @@
   $('cToggle').addEventListener('click', function () { if (state && state.helper) run({ a: 'helper', what: state.helper.checkin ? 'checkin_off' : 'checkin_on' }); });
   $('hForget').addEventListener('click', function () {
     if (confirm('Forget the notes the helper keeps from earlier chats? It will still know everything in the helper notes doc.')) run({ a: 'helper', what: 'forget' });
+  });
+
+  // Alarms (only on Eric's and Jen's pages)
+  function renderAlarms(a) {
+    $('alarmCard').hidden = !a;
+    if (!a) return;
+    $('alarmList').innerHTML = a.list.length ? a.list.map(function (x) {
+      return '<div class="alarmrow"><div class="atext"><b>' + esc(x.text) + '</b>' +
+        (x.label ? '<span>' + esc(x.label) + '</span>' : '') + '<span class="note">Set by ' + esc(x.by) + '</span></div>' +
+        '<button class="del" data-aid="' + esc(x.id) + '" type="button">Remove</button></div>';
+    }).join('') : '<p class="note">No alarms set.</p>';
+    $('aAdd').disabled = a.list.length >= a.max;
+  }
+  function pacificDay(plus) {   // YYYY-MM-DD in Grass Valley
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Los_Angeles', year: 'numeric', month: '2-digit', day: '2-digit' })
+      .format(new Date(Date.now() + (plus || 0) * 864e5));
+  }
+  $('aDay').value = pacificDay(1);
+  $('aDay').min = pacificDay(0);
+  $('aRepeat').addEventListener('change', function () { $('aDayWrap').hidden = $('aRepeat').value !== 'once'; });
+  $('aAdd').addEventListener('click', function () {
+    if (!$('aTime').value || busy) return;
+    var once = $('aRepeat').value === 'once';
+    busy = true; $('aAdd').disabled = true; $('aAdd').textContent = 'Adding…';
+    run({ a: 'alarm', what: 'add', time: $('aTime').value, repeat: $('aRepeat').value, day: once ? $('aDay').value : '', label: $('aLabel').value.trim() }, function () {
+      busy = false; $('aAdd').textContent = 'Add alarm';
+      $('aAdd').disabled = !!(state && state.alarms && state.alarms.list.length >= state.alarms.max);
+      if ($('err').hidden) $('aLabel').value = '';
+    });
+  });
+  $('alarmList').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-aid]');
+    if (b && confirm('Remove this alarm?')) run({ a: 'alarm', what: 'remove', id: b.getAttribute('data-aid') });
   });
 
   // Which version of the screen page the tablet runs, compared with the newest one published

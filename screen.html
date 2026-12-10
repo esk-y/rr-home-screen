@@ -210,6 +210,19 @@
   .remind .ibtns .ok svg { width: 40px; height: 40px; }
   .remind .ibtns .notnow { font: 800 40px var(--font); background: var(--s-panel); color: var(--s-ink); border: 3px solid var(--s-ink); border-radius: 20px; padding: 15px 56px; cursor: pointer; }
   @media (prefers-reduced-motion: reduce) { .helper .orb { animation: none !important; } }
+  /* Alarms: a small note under the date, and the full-screen alarm */
+  .alarmnote { margin-top: 12px; display: flex; align-items: center; gap: 10px; font-size: 26px; font-weight: 700; color: var(--s-muted); }
+  .alarmnote svg { width: 30px; height: 30px; flex: none; }
+  .alarm { position: absolute; inset: 0; background: var(--s-bg); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; text-align: center; padding: 40px; box-sizing: border-box; }
+  .alarm .akick { display: flex; align-items: center; gap: 14px; font-size: 34px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--s-next-ink); }
+  .alarm .akick svg { width: 44px; height: 44px; }
+  .alarm .atime { font-size: 150px; font-weight: 800; line-height: 1; }
+  .alarm .agreet { font-size: 56px; font-weight: 700; }
+  .alarm .alabel { font-size: 42px; font-weight: 700; }
+  .alarm .anext { font-size: 36px; color: var(--s-muted); }
+  .alarm .aup { font: 800 64px var(--font); color: #fff; background: var(--s-call); border: 0; border-radius: 28px; padding: 32px 150px; cursor: pointer;
+    box-shadow: 0 6px 0 rgba(0, 0, 0, .28); margin-top: 12px; -webkit-tap-highlight-color: transparent; }
+  .alarm .ring { display: inline-block; }
   [hidden] { display: none !important; }
   @media (prefers-reduced-motion: reduce) { .ring { animation: none; } .screen { transition: none; } }
 </style>
@@ -224,6 +237,7 @@
         <div class="day" id="day"></div>
         <div class="part" id="part"></div>
         <div class="date" id="date"></div>
+        <div class="alarmnote" id="alarmNote" hidden></div>
         <div class="offline" id="offline" hidden>Reconnecting… schedule may be out of date.</div>
       </div>
       <div class="calls">
@@ -250,6 +264,7 @@
     <div class="remind" id="remind" hidden></div>
     <div class="remind" id="hinvite" hidden></div>
     <div class="helper" id="helper" hidden></div>
+    <div class="alarm" id="alarm" hidden></div>
     <div class="overlay" id="overlay" hidden></div>
     <div class="setup" id="setup" hidden></div>
   </div>
@@ -313,7 +328,7 @@
     $('part').textContent = partOf(p.h);
     $('date').innerHTML = esc(p.month + ' ' + p.day) + '<br><span class="yr">' + esc(p.year) + '</span>';
     screen.classList.toggle('night', p.h >= 20 || p.h < 6);
-    if (p.mins !== lastMinute) { lastMinute = p.mins; renderEvents(); checkReminders(); renderMessages(); maybeCheckin(); }
+    if (p.mins !== lastMinute) { lastMinute = p.mins; renderEvents(); checkAlarms(); checkReminders(); renderMessages(); maybeCheckin(); }
     viewStatus();
   }
 
@@ -570,7 +585,7 @@
 
     var list = pendingMsgs(), m = list[0];
     // A new message pops up with sound, unless it's night, a call is on, or a reminder is showing
-    if (m && !msgShownAt[m.id] && !isQuiet() && !callUi && !reminder && !helperUi && !invite) {
+    if (m && !msgShownAt[m.id] && !isQuiet() && !callUi && !reminder && !helperUi && !invite && !alarmUi) {
       msgShownAt[m.id] = Date.now();
       saveShown();
       closeTomorrow();
@@ -700,6 +715,7 @@
     renderAskButton();
     renderContacts(); renderEvents();
     handleCall(d.call, asked);
+    checkAlarms();
     checkReminders();
     renderMessages();
   }
@@ -784,7 +800,7 @@
     if (VIEW || !data || !data.cal || qs.get('demo')) return;   // none for sample appointments or the view-only copy
     var now = pacific().mins;
     if (reminder && now >= reminder.s + 20) hideReminder();   // tidy up 20 minutes after it starts
-    if (now >= QUIET_FROM || now < QUIET_UNTIL || callUi || helperUi) return;   // waits until a helper chat ends
+    if (now >= QUIET_FROM || now < QUIET_UNTIL || callUi || helperUi || alarmUi) return;   // waits until a helper chat or alarm ends
     var due = data.cal.today.filter(function (i) {
       if (i.allDay) return false;
       var lead = i.ride ? REMIND_RIDE_MIN : REMIND_MIN;
@@ -1050,6 +1066,7 @@
 
   function incoming(c) {
     if (helperUi) closeHelper();   // a family call beats a helper chat
+    stopAlarm('call');             // and a ringing alarm (the call will wake them anyway)
     hideInvite();
     closeTomorrow(); stopReading(); clearTimers(); chime();
     callUi = { id: c.id, name: c.name, color: c.color, phase: 'countdown', since: Date.now() };
@@ -1069,7 +1086,7 @@
 
   function outgoing(to) {
     var f = data.family.filter(function (x) { return x.id === to; })[0];
-    if (!f || callUi || helperUi || VIEW) return;
+    if (!f || callUi || helperUi || alarmUi || VIEW) return;
     stopReading(); clearTimers();
     // A 3-second pause with a big Cancel, so a mistaken tap never rings anyone
     callUi = { id: null, name: f.name, color: f.color, phase: 'starting' };
@@ -1260,7 +1277,7 @@
   }
 
   function openHelper(mode) {
-    if (VIEW || helperUi || callUi || !data || !data.helper || !data.helper.on) return;
+    if (VIEW || helperUi || callUi || alarmUi || !data || !data.helper || !data.helper.on) return;
     stopReading(); closeTomorrow(); hideInvite();
     try { if (window.fully && typeof fully.stopTextToSpeech === 'function') fully.stopTextToSpeech(); } catch (e) {}
     var h = helperUi = { mode: mode, lines: [], byItem: {}, started: 0, opened: Date.now(), last: Date.now(), max: 15 * 60000,
@@ -1433,6 +1450,7 @@
     Promise.all(others.map(function (c) {
       return apiPost({ a: 'tool', name: c.name, args: c.arguments || '{}' }, 45000).then(function (j) {
         (j.alerts || []).forEach(function (a) { sendAlert(a); });
+        if (j.alarms && data) { data.alarms = j.alarms; save(data); renderAlarmNote(); }   // an alarm set or cancelled by voice
         return { id: c.call_id, out: j.output };
       }).catch(function () {
         return { id: c.call_id, out: { error: 'That did not work just now. Say so simply and offer to let Jen know.' } };
@@ -1497,7 +1515,7 @@
   function maybeCheckin() {
     if (VIEW || !data || !data.cal || !data.helper || !data.helper.checkin || qs.get('demo')) return;
     var ci = data.helper.checkin;
-    if (!ci.on || ci.done || helperUi || callUi || reminder || invite || reading || !$('msgcard').hidden || !$('tmpop').hidden) return;
+    if (!ci.on || ci.done || helperUi || callUi || alarmUi || reminder || invite || reading || !$('msgcard').hidden || !$('tmpop').hidden) return;
     var now = pacific().mins, c = checkinState();
     if (c.done || c.tries >= 2 || now < ci.mins || now >= CHECKIN_UNTIL) return;
     if (c.tries && Date.now() - c.lastAt < CHECKIN_RETRY) return;
@@ -1537,8 +1555,129 @@
     renderMessages();
   }
 
+  // ----- Alarms: set from Eric's or Jen's family page, or by asking the helper (Helper.gs).
+  //       The list is kept on the tablet, so an alarm rings even with no internet. It rings until
+  //       someone taps "I'm up"; after 10 minutes it stops and the family gets an alert. -----
+  var ALARM_RING_FOR = 10 * 60000;    // longest an alarm rings
+  var ALARM_EVERY = 30000;            // a burst of alarm sound, then the spoken wake-up, every 30 seconds
+  var ALARM_LATE = 15;                // minutes: if the screen was busy or reloading at the time, it still rings this late
+  var BELL = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M5 3 2 6M19 3l3 3"/></svg>';
+  var alarmUi = null, alarmCtx = null;
+  var fmtIso = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' });
+  var fmtWd = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'short' });
+  function isoDay(d) { return fmtIso.format(d); }                  // YYYY-MM-DD in Grass Valley
+  function alarmMins(a) { return Number(a.time.slice(0, 2)) * 60 + Number(a.time.slice(3)); }
+  function alarmClock(m) { return (Math.floor(m / 60) % 12 || 12) + ':' + String(m % 60).padStart(2, '0') + ' ' + (m < 720 ? 'AM' : 'PM'); }
+  function alarmOn(a, d) {
+    var day = isoDay(d), wd = fmtWd.format(d);
+    return a.repeat === 'daily' || (a.repeat === 'weekdays' && wd !== 'Sat' && wd !== 'Sun') || (a.repeat === 'once' && a.day === day);
+  }
+  function alarmsRang() { try { return JSON.parse(localStorage.getItem('rr_alarm_rang') || '{}'); } catch (e) { return {}; } }
+  function markAlarmRang(key, day) {
+    try {
+      var r = alarmsRang();
+      Object.keys(r).forEach(function (k) { if (k.slice(-10) < day) delete r[k]; });
+      r[key] = 1;
+      localStorage.setItem('rr_alarm_rang', JSON.stringify(r));
+    } catch (e) {}
+  }
+
+  // The next alarm in the coming 24 hours (for the note under the date)
+  function nextAlarm() {
+    if (!data || !data.alarms || !data.alarms.length) return null;
+    var now = new Date(), mins = pacific(true).mins, tmr = new Date(now.getTime() + 864e5), best = null;
+    data.alarms.forEach(function (a) {
+      var m = alarmMins(a), when = null;
+      if (m > mins && alarmOn(a, now)) when = m;
+      else if (m <= mins && alarmOn(a, tmr)) when = 1440 + m;
+      if (when !== null && (!best || when < best.when)) best = { a: a, when: when };
+    });
+    return best;
+  }
+  function renderAlarmNote() {
+    var n = nextAlarm(), el = $('alarmNote');
+    if (!n) { el.hidden = true; el.innerHTML = ''; return; }
+    var html = BELL + '<span>Alarm ' + alarmClock(alarmMins(n.a)) + (n.when >= 1440 ? ' tomorrow' : '') + '</span>';
+    if (el.innerHTML !== html) el.innerHTML = html;
+    el.hidden = false;
+  }
+
+  function checkAlarms() {
+    renderAlarmNote();
+    if (VIEW || !data || !data.alarms || qs.get('demo') || alarmUi || callUi) return;   // during a call it waits (up to 15 minutes)
+    var now = new Date(), day = isoDay(now), mins = pacific(true).mins, rang = alarmsRang();
+    var due = data.alarms.filter(function (a) {
+      var m = alarmMins(a);
+      return alarmOn(a, now) && mins >= m && mins < m + ALARM_LATE && !rang[a.id + '|' + day];
+    })[0];
+    if (due) ringAlarm(due, day);
+  }
+
+  function alarmGreeting(m) { return m < 720 ? 'Good morning' : m < 1020 ? 'Good afternoon' : 'Good evening'; }
+
+  function ringAlarm(a, day) {
+    markAlarmRang(a.id + '|' + day, day);
+    if (helperUi) closeHelper();
+    hideInvite(); closeTomorrow(); stopReading();
+    if (reminder) hideReminder();
+    try { if (window.fully && typeof fully.turnScreenOn === 'function') fully.turnScreenOn(); } catch (e) {}
+    callVolume(true);   // full volume while it rings; put back afterwards
+    var m = alarmMins(a), now = pacific(true).mins;
+    var first = data.cal && data.cal.today ? data.cal.today.filter(function (i) { return !i.allDay && i.s >= now; })[0] : null;
+    $('alarm').innerHTML = '<div class="akick">' + BELL + 'Alarm</div>' +
+      '<div class="atime">' + esc(alarmClock(m)) + '</div>' +
+      '<div class="agreet">' + alarmGreeting(m) + ', Rob and Rhonda!</div>' +
+      (a.label ? '<div class="alabel">' + esc(a.label) + '</div>' : '') +
+      (first ? '<div class="anext">First today: ' + esc(first.time) + ' &middot; ' + esc(first.title) + '</div>' : '') +
+      '<button class="aup ring" id="alarmUp" type="button">I\'m up</button>';
+    $('alarm').hidden = false;
+    $('alarmUp').onclick = function () { stopAlarm('dismissed'); };
+    alarmUi = { a: a, day: day, every: setInterval(function () { alarmBurst(a); }, ALARM_EVERY),
+      stop: setTimeout(function () { stopAlarm('missed'); }, ALARM_RING_FOR) };
+    alarmBurst(a);
+  }
+
+  // Four quick beeps, four times, then a spoken wake-up
+  function alarmBurst(a) {
+    if (VIEW || !alarmUi) return;
+    try {
+      var ctx = alarmCtx || (alarmCtx = new (window.AudioContext || window.webkitAudioContext)());
+      if (ctx.state === 'suspended') ctx.resume();
+      for (var k = 0; k < 4; k++) for (var j = 0; j < 4; j++) {
+        var t = ctx.currentTime + .05 + k * 1.3 + j * .17, o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square'; o.frequency.value = 880;
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.25, t + .01);
+        g.gain.setValueAtTime(.25, t + .1); g.gain.linearRampToValueAtTime(0, t + .12);
+        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .14);
+      }
+    } catch (e) {}
+    setTimeout(function () {
+      if (alarmUi && alarmUi.a === a) speak(alarmGreeting(alarmMins(a)) + ', Rob and Rhonda. It\'s ' + alarmClock(alarmMins(a)).replace(':00', '') + '. ' +
+        (a.label ? a.label + '. ' : '') + 'Tap I\'m up to stop the alarm.');
+    }, 6000);
+  }
+
+  // result: 'dismissed' (I'm up), 'missed' (10 minutes, no tap: the family is told), 'call' (a video call took over)
+  function stopAlarm(result) {
+    var u = alarmUi;
+    if (!u) return;
+    alarmUi = null;
+    clearInterval(u.every); clearTimeout(u.stop);
+    try { if (window.fully && typeof fully.stopTextToSpeech === 'function') fully.stopTextToSpeech(); } catch (e) {}
+    try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
+    callVolume(false);
+    $('alarm').hidden = true; $('alarm').innerHTML = '';
+    var report = function (tries) {
+      apiPost({ a: 'alarm', id: u.a.id, day: u.day, time: u.a.time, result: result }, 30000)
+        .then(function (j) { (j.alerts || []).forEach(function (al) { sendAlert(al); }); })
+        .catch(function () { if (result === 'missed' && tries < 5) setTimeout(function () { report(tries + 1); }, 60000); });
+    };
+    report(0);
+    renderMessages(); checkReminders();
+  }
+
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-06.144034';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-09.194154';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
@@ -1557,7 +1696,7 @@
   // Only between things: no call, no message or reminder on screen, nothing being read aloud,
   // and the last check-in worked (so the reload won't land on a "no connection" page)
   function quietMoment() {
-    return !callUi && !reminder && !reading && !helperUi && !invite && overlay.hidden && $('msgcard').hidden && $('remind').hidden && $('tmpop').hidden && failures === 0 &&
+    return !callUi && !reminder && !reading && !helperUi && !invite && !alarmUi && overlay.hidden && $('msgcard').hidden && $('remind').hidden && $('tmpop').hidden && failures === 0 &&
       !(window.speechSynthesis && speechSynthesis.speaking);
   }
   function maybeUpdate() {
