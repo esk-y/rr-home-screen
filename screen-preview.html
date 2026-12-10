@@ -1640,12 +1640,27 @@
   // About 10 seconds of a loud, low "hi-lo" two-tone, then a spoken wake-up. Low tones (600 and
   // 450 Hz) carry better than high beeps for ears with age-related hearing loss (2026-12-09).
   var ALARM_TONES = [600, 450], ALARM_TONE_ON = .45, ALARM_TONE_GAP = .08, ALARM_TONE_COUNT = 19, ALARM_GAIN = .55;
+  // A gentle start (2026-12-09): the first two rounds (the first minute) are a warm chime at medium
+  // loudness plus the spoken wake-up; from then on the loud two-tone below.
+  var ALARM_GENTLE_ROUNDS = 2, ALARM_CHIME = [392, 523, 659], ALARM_CHIME_GAIN = .3;
+  function alarmChime(ctx) {
+    for (var r = 0; r < 2; r++) ALARM_CHIME.forEach(function (f, i) {
+      var t = ctx.currentTime + .05 + r * 2.4 + i * .45, o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'triangle'; o.frequency.value = f;
+      g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(ALARM_CHIME_GAIN, t + .03); g.gain.exponentialRampToValueAtTime(.001, t + 1.4);
+      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 1.5);
+    });
+    return 5000;   // ms until the chime has faded
+  }
   function alarmBurst(a) {
     if (VIEW || !alarmUi) return;
+    var round = alarmUi.round = (alarmUi.round || 0) + 1, gentle = round <= ALARM_GENTLE_ROUNDS;
+    var spokenAt = Math.round((.05 + ALARM_TONE_COUNT * (ALARM_TONE_ON + ALARM_TONE_GAP) + .6) * 1000);
     try {
       var ctx = alarmCtx || (alarmCtx = new (window.AudioContext || window.webkitAudioContext)());
       if (ctx.state === 'suspended') ctx.resume();
-      for (var k = 0; k < ALARM_TONE_COUNT; k++) {
+      if (gentle) spokenAt = alarmChime(ctx);
+      else for (var k = 0; k < ALARM_TONE_COUNT; k++) {
         var t = ctx.currentTime + .05 + k * (ALARM_TONE_ON + ALARM_TONE_GAP), o = ctx.createOscillator(), g = ctx.createGain();
         o.type = 'square'; o.frequency.value = ALARM_TONES[k % 2];
         g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(ALARM_GAIN, t + .02);
@@ -1653,7 +1668,6 @@
         o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + ALARM_TONE_ON + .02);
       }
     } catch (e) {}
-    var spokenAt = Math.round((.05 + ALARM_TONE_COUNT * (ALARM_TONE_ON + ALARM_TONE_GAP) + .6) * 1000);
     setTimeout(function () {
       if (alarmUi && alarmUi.a === a) speak(alarmGreeting(alarmMins(a)) + ', Rob and Rhonda. It\'s ' + alarmClock(alarmMins(a)).replace(':00', '') + '. ' +
         (a.label ? a.label + '. ' : '') + 'Tap I\'m up to stop the alarm.');
@@ -1680,7 +1694,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-09.203544';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-09.203759';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
