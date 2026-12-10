@@ -1637,24 +1637,27 @@
     alarmBurst(a);
   }
 
-  // Four quick beeps, four times, then a spoken wake-up
+  // About 10 seconds of a loud, low "hi-lo" two-tone, then a spoken wake-up. Low tones (600 and
+  // 450 Hz) carry better than high beeps for ears with age-related hearing loss (2026-12-09).
+  var ALARM_TONES = [600, 450], ALARM_TONE_ON = .45, ALARM_TONE_GAP = .08, ALARM_TONE_COUNT = 19, ALARM_GAIN = .55;
   function alarmBurst(a) {
     if (VIEW || !alarmUi) return;
     try {
       var ctx = alarmCtx || (alarmCtx = new (window.AudioContext || window.webkitAudioContext)());
       if (ctx.state === 'suspended') ctx.resume();
-      for (var k = 0; k < 4; k++) for (var j = 0; j < 4; j++) {
-        var t = ctx.currentTime + .05 + k * 1.3 + j * .17, o = ctx.createOscillator(), g = ctx.createGain();
-        o.type = 'square'; o.frequency.value = 880;
-        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(.25, t + .01);
-        g.gain.setValueAtTime(.25, t + .1); g.gain.linearRampToValueAtTime(0, t + .12);
-        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + .14);
+      for (var k = 0; k < ALARM_TONE_COUNT; k++) {
+        var t = ctx.currentTime + .05 + k * (ALARM_TONE_ON + ALARM_TONE_GAP), o = ctx.createOscillator(), g = ctx.createGain();
+        o.type = 'square'; o.frequency.value = ALARM_TONES[k % 2];
+        g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(ALARM_GAIN, t + .02);
+        g.gain.setValueAtTime(ALARM_GAIN, t + ALARM_TONE_ON - .03); g.gain.linearRampToValueAtTime(0, t + ALARM_TONE_ON);
+        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + ALARM_TONE_ON + .02);
       }
     } catch (e) {}
+    var spokenAt = Math.round((.05 + ALARM_TONE_COUNT * (ALARM_TONE_ON + ALARM_TONE_GAP) + .6) * 1000);
     setTimeout(function () {
       if (alarmUi && alarmUi.a === a) speak(alarmGreeting(alarmMins(a)) + ', Rob and Rhonda. It\'s ' + alarmClock(alarmMins(a)).replace(':00', '') + '. ' +
         (a.label ? a.label + '. ' : '') + 'Tap I\'m up to stop the alarm.');
-    }, 6000);
+    }, spokenAt);
   }
 
   // result: 'dismissed' (I'm up), 'missed' (10 minutes, no tap: the family is told), 'call' (a video call took over)
@@ -1677,7 +1680,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-09.194154';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-09.203544';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
