@@ -1631,7 +1631,11 @@
       (first ? '<div class="anext">First today: ' + esc(first.time) + ' &middot; ' + esc(first.title) + '</div>' : '') +
       '<button class="aup ring" id="alarmUp" type="button">I\'m up</button>';
     $('alarm').hidden = false;
-    $('alarmUp').onclick = function () { stopAlarm('dismissed'); };
+    // Stop on the first touch, not when the finger lifts (a tap can register up to a third of a second late)
+    var up = function (e) { if (e && e.cancelable) e.preventDefault(); stopAlarm('dismissed'); };
+    $('alarmUp').addEventListener('pointerdown', up);
+    $('alarmUp').addEventListener('touchstart', up);
+    $('alarmUp').onclick = up;
     alarmUi = { a: a, day: day, every: setInterval(function () { alarmBurst(a); }, ALARM_EVERY),
       stop: setTimeout(function () { stopAlarm('missed'); }, ALARM_RING_FOR) };
     alarmBurst(a);
@@ -1643,12 +1647,19 @@
   // A gentle start (2026-12-09): the first two rounds (the first minute) are a warm chime at medium
   // loudness plus the spoken wake-up; from then on the loud two-tone below.
   var ALARM_GENTLE_ROUNDS = 2, ALARM_CHIME = [392, 523, 659], ALARM_CHIME_GAIN = .3;
+  // Every tone goes through one master volume and is remembered, so "I'm up" can silence them all at once
+  var alarmMaster = null, alarmTones = [];
+  function alarmOut(ctx) {
+    if (!alarmMaster) { alarmMaster = ctx.createGain(); alarmMaster.gain.value = 1; alarmMaster.connect(ctx.destination); }
+    return alarmMaster;
+  }
   function alarmChime(ctx) {
+    var out = alarmOut(ctx);
     for (var r = 0; r < 2; r++) ALARM_CHIME.forEach(function (f, i) {
       var t = ctx.currentTime + .05 + r * 2.4 + i * .45, o = ctx.createOscillator(), g = ctx.createGain();
       o.type = 'triangle'; o.frequency.value = f;
       g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(ALARM_CHIME_GAIN, t + .03); g.gain.exponentialRampToValueAtTime(.001, t + 1.4);
-      o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 1.5);
+      o.connect(g).connect(out); o.start(t); o.stop(t + 1.5); alarmTones.push(o);
     });
     return 5000;   // ms until the chime has faded
   }
@@ -1659,13 +1670,15 @@
     try {
       var ctx = alarmCtx || (alarmCtx = new (window.AudioContext || window.webkitAudioContext)());
       if (ctx.state === 'suspended') ctx.resume();
+      var out = alarmOut(ctx);
+      alarmTones = [];
       if (gentle) spokenAt = alarmChime(ctx);
       else for (var k = 0; k < ALARM_TONE_COUNT; k++) {
         var t = ctx.currentTime + .05 + k * (ALARM_TONE_ON + ALARM_TONE_GAP), o = ctx.createOscillator(), g = ctx.createGain();
         o.type = 'square'; o.frequency.value = ALARM_TONES[k % 2];
         g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(ALARM_GAIN, t + .02);
         g.gain.setValueAtTime(ALARM_GAIN, t + ALARM_TONE_ON - .03); g.gain.linearRampToValueAtTime(0, t + ALARM_TONE_ON);
-        o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + ALARM_TONE_ON + .02);
+        o.connect(g).connect(out); o.start(t); o.stop(t + ALARM_TONE_ON + .02); alarmTones.push(o);
       }
     } catch (e) {}
     setTimeout(function () {
@@ -1680,7 +1693,13 @@
     if (!u) return;
     alarmUi = null;
     clearInterval(u.every); clearTimeout(u.stop);
-    // Silence the tones already scheduled for this round right away (2026-12-09: they played on after "I'm up")
+    // Silence everything at once (2026-12-09: queued tones played on after "I'm up"): master volume to
+    // zero and unplugged, every queued tone stopped, then the sound player shut
+    try {
+      if (alarmMaster && alarmCtx) { alarmMaster.gain.cancelScheduledValues(0); alarmMaster.gain.setValueAtTime(0, alarmCtx.currentTime); alarmMaster.gain.value = 0; alarmMaster.disconnect(); }
+    } catch (e) {}
+    alarmTones.forEach(function (o) { try { o.stop(); } catch (e) {} try { o.disconnect(); } catch (e) {} });
+    alarmTones = []; alarmMaster = null;
     try { if (alarmCtx) { if (typeof alarmCtx.close === 'function') alarmCtx.close(); else alarmCtx.suspend(); } } catch (e) {}
     alarmCtx = null;
     try { if (window.fully && typeof fully.stopTextToSpeech === 'function') fully.stopTextToSpeech(); } catch (e) {}
@@ -1697,7 +1716,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-09.204826';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-09.205358';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
