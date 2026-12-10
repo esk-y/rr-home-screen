@@ -1680,6 +1680,9 @@
     if (!u) return;
     alarmUi = null;
     clearInterval(u.every); clearTimeout(u.stop);
+    // Silence the tones already scheduled for this round right away (2026-12-09: they played on after "I'm up")
+    try { if (alarmCtx) { if (typeof alarmCtx.close === 'function') alarmCtx.close(); else alarmCtx.suspend(); } } catch (e) {}
+    alarmCtx = null;
     try { if (window.fully && typeof fully.stopTextToSpeech === 'function') fully.stopTextToSpeech(); } catch (e) {}
     try { if (window.speechSynthesis) speechSynthesis.cancel(); } catch (e) {}
     callVolume(false);
@@ -1694,7 +1697,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-09.203759';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-09.204826';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
