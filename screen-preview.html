@@ -1054,17 +1054,20 @@
     }
   }
 
-  // Phone alert (ntfy), sent from the tablet's own internet connection
-  function sendAlert(alert, tries) {
+  // Phone alert (ntfy), sent from the tablet's own internet connection.
+  // 2026-12-17: on an Airbnb's guest Wi-Fi the send to ntfy just hung (no error, nothing arrived),
+  // so give it 8 seconds; if it fails or hangs, the backend sends it from Google or emails it instead.
+  function sendAlert(alert) {
     if (!alert) return;
-    tries = tries || 0;
-    fetch('https://ntfy.sh/', { method: 'POST', body: JSON.stringify(alert) })
-      .then(function (r) { if (!r.ok) throw new Error('ntfy ' + r.status); })
+    var ctl = window.AbortController ? new AbortController() : null;
+    var limit = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
+    fetch('https://ntfy.sh/', ctl ? { method: 'POST', body: JSON.stringify(alert), signal: ctl.signal }
+                                  : { method: 'POST', body: JSON.stringify(alert) })
+      .then(function (r) { clearTimeout(limit); if (!r.ok) throw new Error('ntfy ' + r.status); })
       .catch(function (e) {
+        clearTimeout(limit);
         console.error('Alert failed', e);
-        if (tries < 2) { setTimeout(function () { sendAlert(alert, tries + 1); }, 2000); return; }
-        // Couldn't reach ntfy from here (2026-12-17, an Airbnb's Wi-Fi): Google sends it or emails instead
-        api({ a: 'alertfail', alert: JSON.stringify(alert), why: String(e && e.message || e).slice(0, 200) }, 30000)
+        api({ a: 'alertfail', alert: JSON.stringify(alert), why: String(e && (e.name === 'AbortError' ? 'no answer in 8 s' : e.message) || e).slice(0, 200) }, 30000)
           .catch(function () {});
       });
   }
@@ -1721,7 +1724,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-17.114432';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-17.115151';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
