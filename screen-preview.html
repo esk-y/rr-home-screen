@@ -1062,7 +1062,10 @@
       .then(function (r) { if (!r.ok) throw new Error('ntfy ' + r.status); })
       .catch(function (e) {
         console.error('Alert failed', e);
-        if (tries < 2) setTimeout(function () { sendAlert(alert, tries + 1); }, 2000);
+        if (tries < 2) { setTimeout(function () { sendAlert(alert, tries + 1); }, 2000); return; }
+        // Couldn't reach ntfy from here (2026-12-17, an Airbnb's Wi-Fi): Google sends it or emails instead
+        api({ a: 'alertfail', alert: JSON.stringify(alert), why: String(e && e.message || e).slice(0, 200) }, 30000)
+          .catch(function () {});
       });
   }
 
@@ -1718,7 +1721,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-10.081933';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-17.114432';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
