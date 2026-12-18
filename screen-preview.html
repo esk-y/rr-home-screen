@@ -53,6 +53,8 @@
     border-radius: 24px; border: 0; cursor: pointer; text-align: left; background: var(--c); color: #fff; font: 800 42px var(--font);
     box-shadow: 0 5px 0 rgba(0, 0, 0, .28); -webkit-tap-highlight-color: transparent; }
   .callbtn:active { transform: translateY(4px); box-shadow: 0 1px 0 rgba(0, 0, 0, .28); filter: brightness(.88); }
+  button { touch-action: none; -webkit-touch-callout: none; }   /* a slide that starts on a button stays a tap (2026-12-18) */
+  button.pressed { filter: brightness(.85); }   /* shows the touch landed, even before the finger lifts */
   .callbtn .ic { width: 64px; height: 64px; border-radius: 50%; background: #fff; color: var(--c); display: grid; place-items: center; flex: none; }
   .callbtn .ic svg { width: 40px; height: 40px; }
   .screen.night .callbtn { filter: brightness(.8); }
@@ -308,6 +310,37 @@
   scale();
 
   function esc(s) { return String(s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+
+  // ----- Forgiving taps (2026-12-18: Rob and Rhonda often needed several taps). A normal tap is
+  //       dropped if the finger slides a few pixels (Android treats it as a scroll) or rests too
+  //       long (a long press). Here any button counts when the finger lifts, even after a slide or
+  //       a long hold, as long as it lifts on or near the button. It also presses in at once. -----
+  var tapBtn = null, tapFiredAt = 0, TAP_SLACK = 40;
+  document.addEventListener('pointerdown', function (e) {
+    var b = e.target.closest && e.target.closest('button');
+    if (!b || b.disabled || b.id === 'alarmUp') return;   // I'm up already acts on the first touch
+    tapBtn = b; b.classList.add('pressed');
+    try { b.setPointerCapture(e.pointerId); } catch (x) {}
+  }, true);
+  function tapRelease(e, fire) {
+    var b = tapBtn; tapBtn = null; if (!b) return;
+    b.classList.remove('pressed');
+    if (!fire || !b.isConnected) return;
+    var r = b.getBoundingClientRect();
+    if (e.clientX < r.left - TAP_SLACK || e.clientX > r.right + TAP_SLACK ||
+        e.clientY < r.top - TAP_SLACK || e.clientY > r.bottom + TAP_SLACK) return;
+    tapFiredAt = Date.now();
+    b.click();   // runs the button's usual action
+  }
+  document.addEventListener('pointerup', function (e) { tapRelease(e, true); }, true);
+  document.addEventListener('pointercancel', function (e) { tapRelease(e, false); }, true);
+  // The browser's own click, if it also comes, would make a second press: drop it
+  document.addEventListener('click', function (e) {
+    if (e.isTrusted && Date.now() - tapFiredAt < 800) {   // any target: what's under the finger may have just changed
+      e.stopPropagation(); e.preventDefault();
+    }
+  }, true);
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);   // no long-press menu
 
   // ----- Time in Grass Valley, whatever the device's own time zone -----
   var fmtParts = new Intl.DateTimeFormat('en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', hourCycle: 'h23' });
@@ -1714,7 +1747,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-18.110426';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-18.131231';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
