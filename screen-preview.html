@@ -1054,22 +1054,12 @@
     }
   }
 
-  // Phone alert (ntfy), sent from the tablet's own internet connection.
-  // 2026-12-17: on an Airbnb's guest Wi-Fi the send to ntfy just hung (no error, nothing arrived),
-  // so give it 8 seconds; if it fails or hangs, the backend sends it from Google or emails it instead.
+  // Phone alert (ntfy). Since 2026-12-18 ntfy.sh refuses alerts sent from web pages (this screen
+  // is one), so the backend sends it: by email to ntfy's own address, plus the person's inbox for calls.
   function sendAlert(alert) {
     if (!alert) return;
-    var ctl = window.AbortController ? new AbortController() : null;
-    var limit = ctl ? setTimeout(function () { ctl.abort(); }, 8000) : null;
-    fetch('https://ntfy.sh/', ctl ? { method: 'POST', body: JSON.stringify(alert), signal: ctl.signal }
-                                  : { method: 'POST', body: JSON.stringify(alert) })
-      .then(function (r) { clearTimeout(limit); if (!r.ok) throw new Error('ntfy ' + r.status); })
-      .catch(function (e) {
-        clearTimeout(limit);
-        console.error('Alert failed', e);
-        api({ a: 'alertfail', alert: JSON.stringify(alert), why: String(e && (e.name === 'AbortError' ? 'no answer in 8 s' : e.message) || e).slice(0, 200) }, 30000)
-          .catch(function () {});
-      });
+    api({ a: 'alertfail', alert: JSON.stringify(alert), why: 'sent by the backend' }, 30000)
+      .catch(function () {});
   }
 
   function incoming(c) {
@@ -1724,7 +1714,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-17.115151';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-18.110426';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
