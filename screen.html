@@ -354,6 +354,15 @@
   }
   function partOf(h) { return h < 5 ? 'Night' : h < 12 ? 'Morning' : h < 17 ? 'Afternoon' : h < 20 ? 'Evening' : 'Night'; }
 
+  // Screen brightness (2026-12-19: it looked dim). Fully had none set, so Android's adaptive brightness
+  // turned it down in their dim room. Full brightness by day; softer from 8 PM to 6 AM, except while an
+  // alarm or a call is on screen. 0-255.
+  var BRIGHT_DAY = 255, BRIGHT_NIGHT = 110, brightNow = -1;
+  function setBrightness(v) {
+    if (VIEW || v === brightNow) return;
+    try { if (window.fully && typeof fully.setScreenBrightness === 'function') { fully.setScreenBrightness(v); brightNow = v; } } catch (e) {}
+  }
+
   var lastMinute = -1;
   function tick() {
     scale();
@@ -362,7 +371,9 @@
     $('day').textContent = p.weekday;
     $('part').textContent = partOf(p.h);
     $('date').innerHTML = esc(p.month + ' ' + p.day) + '<br><span class="yr">' + esc(p.year) + '</span>';
-    screen.classList.toggle('night', p.h >= 20 || p.h < 6);
+    var night = p.h >= 20 || p.h < 6;
+    screen.classList.toggle('night', night);
+    setBrightness(night && !alarmUi && !callUi ? BRIGHT_NIGHT : BRIGHT_DAY);
     if (p.mins !== lastMinute) { lastMinute = p.mins; renderEvents(); checkAlarms(); checkReminders(); renderMessages(); maybeCheckin(); }
     viewStatus();
   }
@@ -1747,7 +1758,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-18.131231';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-19.103301';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
