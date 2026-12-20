@@ -82,6 +82,7 @@
   .nextcard .nt { font-size: 46px; font-weight: 800; line-height: 1.1; font-variant-numeric: tabular-nums; }
   .nextcard .nw { font-size: 44px; font-weight: 800; line-height: 1.15; }
   .nextcard .nn { font-size: 30px; font-weight: 700; line-height: 1.25; margin-top: 2px; }
+  .nextcard .nw2 { border-top: 2px solid var(--s-next-ink); margin-top: 6px; padding-top: 6px; }   /* a second event at the same time */
 
   /* Other items: time and title only; details show when an item becomes Next */
   .row { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 16px; align-items: baseline; padding: 4px 4px; }
@@ -420,12 +421,18 @@
       '<div class="what">' + (cls === 'done' ? '<span class="tag">✓ Done:</span> ' : '') + whoTitle(ev) + '</div></div>';
   }
   // The big card for what's happening now or next, with its details
-  function nextHtml(ev, kicker) {
+  // The Next card holds every event that starts at that same time (2026-12-20: two 10:00 AM items
+  // showed one as Next and the other under "Later today"), each with its own details
+  function nextHtml(evs, kicker) {
+    evs = [].concat(evs);
     return '<div class="nextcard"><div class="nk">' + kicker + '</div>' +
-      '<div class="nt">' + esc(ev.time) + '</div>' +
-      '<div class="nw">' + whoTitle(ev) + '</div>' +
-      (ev.notes.length ? '<div class="nn">' + ev.notes.slice(0, 3).map(esc).join('<br>') + '</div>' : '') + '</div>';
+      '<div class="nt">' + esc(evs[0].time) + '</div>' +
+      evs.map(function (ev, i) {
+        return '<div class="nw' + (i ? ' nw2' : '') + '">' + whoTitle(ev) + '</div>' +
+          (ev.notes.length ? '<div class="nn">' + ev.notes.slice(0, 3).map(esc).join('<br>') + '</div>' : '');
+      }).join('') + '</div>';
   }
+  function sameStart(list) { return list.length ? list.filter(function (i) { return i.s === list[0].s; }) : []; }
 
   function waitText(mins) {
     if (mins < 60) return 'in ' + mins + (mins === 1 ? ' minute' : ' minutes');
@@ -454,7 +461,7 @@
     // A van ride and the appointment it goes to, at the same time, show once (as the ride)
     var done = withoutRideTargets(timed.filter(function (i) { return i.e <= now; }));
     var rest = withoutRideTargets(timed.filter(function (i) { return i.e > now; }));   // [0] is now or next
-    var later = rest.slice(1);
+    var firstGroup = sameStart(rest), later = rest.slice(firstGroup.length);
 
     // Finished item (if room), the big Next card, then everything else later today
     function draw(keepDone, n) {
@@ -462,7 +469,7 @@
       var html = keepDone && done.length ? rowHtml(done[done.length - 1], 'done') : '';
       if (!rest.length) return html + '<div class="quiet">That\'s everything for today.</div>';
       var first = rest[0];
-      html += nextHtml(first, first.s <= now ? 'Happening now' : 'Next, ' + waitText(first.s - now));
+      html += nextHtml(firstGroup, first.s <= now ? 'Happening now' : 'Next, ' + waitText(first.s - now));
       if (n > 0) html += '<div class="sub">Later today</div>' + later.slice(0, n).map(function (ev) { return rowHtml(ev); }).join('');
       if (later.length > n) html += '<div class="more">and ' + (later.length - n) + ' more later today</div>';
       return html;
@@ -517,11 +524,11 @@
 
     function tonightHtml(extra) {
       if (!tonight.length) return '';
-      var first = tonight[0];
+      var first = tonight[0], g = sameStart(tonight).length;
       return '<div class="tonight"><div class="tlabel">Tonight</div>' +
-        nextHtml(first, first.s <= now ? 'Happening now' : 'Next, ' + waitText(first.s - now)) +
-        tonight.slice(1, 1 + extra).map(function (ev) { return rowHtml(ev); }).join('') +
-        (tonight.length - 1 > extra ? '<div class="more">and ' + (tonight.length - 1 - extra) + ' more tonight</div>' : '') + '</div>';
+        nextHtml(tonight.slice(0, g), first.s <= now ? 'Happening now' : 'Next, ' + waitText(first.s - now)) +
+        tonight.slice(g, g + extra).map(function (ev) { return rowHtml(ev); }).join('') +
+        (tonight.length - g > extra ? '<div class="more">and ' + (tonight.length - g - extra) + ' more tonight</div>' : '') + '</div>';
     }
 
     // Biggest text that fits; then fewer notes, fewer tonight rows, fewer tomorrow items
@@ -1758,7 +1765,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-19.103301';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-20.083308';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
