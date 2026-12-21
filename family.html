@@ -71,6 +71,12 @@
   .alarmrow:first-child { border-top: 0; padding-top: 0; }
   .alarmrow .atext { display: grid; gap: 2px; margin-right: auto; }
   .alarmrow .atext b { font-size: 1.05rem; }
+  .lvl { display: flex; align-items: center; gap: 10px; padding-block: 8px; border-top: 1px solid var(--line); }
+  .lvl:first-of-type { border-top: 0; }
+  .lvl > span:first-child { margin-right: auto; }
+  .lvl b { min-width: 3.6em; text-align: center; font-variant-numeric: tabular-nums; }
+  .lvl button { flex: none; font: inherit; font-size: 1.3rem; font-weight: 700; line-height: 1; width: 46px; height: 46px; padding: 0; color: var(--ink); background: var(--bg); border: 2px solid var(--line); border-radius: 10px; cursor: pointer; }
+  .lvl button:disabled { opacity: .35; cursor: default; }
   [hidden] { display: none !important; }
 </style>
 <script src="https://unpkg.com/@daily-co/daily-js@0.94.0/dist/daily.js"></script>
@@ -123,6 +129,17 @@
     <input type="text" id="aLabel" maxlength="60" placeholder="Note shown with it (optional), e.g. Dr. Linder at 9:30">
     <div class="row"><span class="count"></span><button class="send" id="aAdd" type="button">Add alarm</button></div>
     <p class="note">It rings loudly on their screen until someone taps "I'm up". If nobody does within 10 minutes, you and Jen get an alert. They can also ask the helper to set or cancel an alarm.</p>
+  </section>
+
+  <section class="card" id="ctlCard" hidden>
+    <h2>Volume, brightness and refresh</h2>
+    <div class="lvl"><span>Volume</span><button type="button" data-ctl="vol" data-step="-10" aria-label="Volume down">&minus;</button><b id="ctl_vol"></b><button type="button" data-ctl="vol" data-step="10" aria-label="Volume up">+</button></div>
+    <div class="lvl"><span>Daytime brightness</span><button type="button" data-ctl="day" data-step="-10" aria-label="Daytime brightness down">&minus;</button><b id="ctl_day"></b><button type="button" data-ctl="day" data-step="10" aria-label="Daytime brightness up">+</button></div>
+    <div class="lvl"><span>Night brightness (8 PM&ndash;6 AM)</span><button type="button" data-ctl="night" data-step="-10" aria-label="Night brightness down">&minus;</button><b id="ctl_night"></b><button type="button" data-ctl="night" data-step="10" aria-label="Night brightness up">+</button></div>
+    <p class="note">Volume is for reminders, messages and "Read my day". Calls, alarms and the helper always play at full volume. Changes reach the tablet within about 15 seconds.</p>
+    <p class="note" id="ctlVolNow"></p>
+    <div class="hrow"><p class="status" id="ctlRefreshState"></p><button class="toggle" id="ctlRefresh" type="button">Refresh screen</button></div>
+    <p class="err" id="ctlErr" hidden></p>
   </section>
 
   <section class="card">
@@ -182,6 +199,7 @@
     renderTablet(s.tablet);
     renderHelper(s.helper);
     renderAlarms(s.alarms);
+    renderControl(s.control);
     renderCall(s.call);
     var list = s.messages;
     $('list').innerHTML = list.length ? list.map(function (m) {
@@ -232,6 +250,38 @@
   $('cToggle').addEventListener('click', function () { if (state && state.helper) run({ a: 'helper', what: state.helper.checkin ? 'checkin_off' : 'checkin_on' }); });
   $('hForget').addEventListener('click', function () {
     if (confirm('Forget the notes the helper keeps from earlier chats? It will still know everything in the helper notes doc.')) run({ a: 'helper', what: 'forget' });
+  });
+
+  // Volume, brightness and refresh (Eric, Jen and Kiersten)
+  var ctlBusy = false;
+  function renderControl(c) {
+    $('ctlCard').hidden = !c;
+    if (!c) return;
+    ['vol', 'day', 'night'].forEach(function (k) { $('ctl_' + k).textContent = c[k] + '%'; });
+    document.querySelectorAll('[data-ctl]').forEach(function (b) {
+      var k = b.getAttribute('data-ctl'), up = Number(b.getAttribute('data-step')) > 0;
+      b.disabled = ctlBusy || (up ? c[k] >= c.limits[k][1] : c[k] <= c.limits[k][0]);
+    });
+    $('ctlVolNow').textContent = c.volReported === null ? '' : 'The tablet reports its volume is ' + c.volReported + '%.';
+    $('ctlRefreshState').textContent = c.refresh || 'Reloads their page if it looks wrong.';
+    $('ctlRefresh').disabled = ctlBusy || c.refreshWaiting;
+  }
+  function changeControl(params) {
+    if (ctlBusy) return;
+    ctlBusy = true; renderControl(state.control);
+    $('ctlErr').hidden = true;
+    api(params).then(function (s) { ctlBusy = false; render(s); renderControl(state.control); })
+      .catch(function (e) { ctlBusy = false; renderControl(state.control); $('ctlErr').textContent = e.message || String(e); $('ctlErr').hidden = false; });
+  }
+  $('ctlCard').addEventListener('click', function (e) {
+    var b = e.target.closest('[data-ctl]');
+    if (!b || !state || !state.control) return;
+    var k = b.getAttribute('data-ctl'), lim = state.control.limits[k];
+    var v = Math.max(lim[0], Math.min(lim[1], state.control[k] + Number(b.getAttribute('data-step'))));
+    changeControl({ a: 'control', what: k, value: v });
+  });
+  $('ctlRefresh').addEventListener('click', function () {
+    if (state && state.control && confirm('Refresh their screen now? It takes a few seconds.')) changeControl({ a: 'control', what: 'refresh' });
   });
 
   // Alarms (only on Eric's and Jen's pages)

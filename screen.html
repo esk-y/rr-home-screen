@@ -358,6 +358,7 @@
   // Screen brightness (2026-12-19: it looked dim). Fully had none set, so Android's adaptive brightness
   // turned it down in their dim room. Full brightness by day; softer from 8 PM to 6 AM, except while an
   // alarm or a call is on screen. 0-255.
+  // The family can change both levels from their page (applyControl).
   var BRIGHT_DAY = 255, BRIGHT_NIGHT = 110, brightNow = -1;
   function setBrightness(v) {
     if (VIEW || v === brightNow) return;
@@ -715,7 +716,7 @@
 
   function api(params, waitMs) {
     var u = API + (API.indexOf('?') < 0 ? '?' : '&') + (VIEW ? 'f=' + encodeURIComponent(FKEY) : 'k=' + encodeURIComponent(KEY));
-    if (!VIEW) u += '&pv=' + encodeURIComponent(PAGE_VERSION) + batteryParams();   // so family can see the version and battery
+    if (!VIEW) u += '&pv=' + encodeURIComponent(PAGE_VERSION) + batteryParams() + controlParams();   // so family can see the version, battery and volume
     Object.keys(params).forEach(function (k) { u += '&' + k + '=' + encodeURIComponent(params[k]); });
     // Google sometimes never answers a request (seen 2026-11-23: about 1 in 3 hung for minutes).
     // Without a time limit one such request froze check-ins for an hour, so give up: 12 seconds for
@@ -1037,6 +1038,7 @@
         offlineMinutes = d.offlineMinutes || 60;
       } else {
         (d.alerts || []).forEach(function (a) { sendAlert(a); });   // e.g. "tablet is back online"
+        applyControl(d.control);
       }
       save(d); apply(d, asked);
     }).catch(function () {
@@ -1238,6 +1240,42 @@
         mediaBefore = null;
       }
     } catch (e) { console.error('Volume change failed', e); }
+  }
+
+  // ----- Volume, brightness and refresh from the family page (2026-12-21) -----
+  // The limits are repeated here, so a bad value can never leave the screen silent or black.
+  var volSet = null, wantRefresh = '';
+  function within(v, lo, hi) { v = Number(v); return v >= lo && v <= hi ? Math.round(v) : null; }
+  function applyControl(c) {
+    if (VIEW || !c) return;
+    var day = within(c.day, 30, 100), night = within(c.night, 30, 100), vol = c.vol ? within(c.vol, 40, 100) : null;
+    if (day) BRIGHT_DAY = Math.round(day * 2.55);
+    if (night) BRIGHT_NIGHT = Math.round(night * 2.55);
+    if (vol && vol !== volSet) {
+      try {
+        if (mediaBefore !== null) { mediaBefore = vol; volSet = vol; }   // a call, alarm or the helper is at full volume: use this afterwards
+        else if (window.fully && typeof fully.setAudioVolume === 'function') { fully.setAudioVolume(vol, 3); volSet = vol; }
+      } catch (e) { console.error('Volume change failed', e); }
+    }
+    wantRefresh = String(c.refresh || '');
+  }
+  function lastRefresh() { try { return localStorage.getItem('rr_refresh') || ''; } catch (e) { return ''; } }
+  function controlParams() {
+    var q = '';
+    try { if (mediaBefore === null && window.fully && typeof fully.getAudioVolume === 'function') { var v = Math.round(Number(fully.getAudioVolume(3))); if (v >= 0 && v <= 100) q += '&vol=' + v; } } catch (e) {}
+    var r = lastRefresh();
+    return r ? q + '&rf=' + encodeURIComponent(r) : q;
+  }
+  // Reload once per request. The request is written down BEFORE reloading, and if that can't be
+  // saved the screen doesn't reload at all, so it can never go round in a loop.
+  function maybeRefresh() {
+    if (VIEW || !wantRefresh || wantRefresh === lastRefresh() || !quietMoment()) return;
+    var id = wantRefresh; wantRefresh = '';
+    try { localStorage.setItem('rr_refresh', id); } catch (e) { return; }
+    if (lastRefresh() !== id) return;
+    var q = new URLSearchParams(location.search);
+    q.set('r', id);
+    location.replace(location.pathname + '?' + q.toString());
   }
 
   function stopVideo() {
@@ -1765,7 +1803,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-20.083308';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-21.084920';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
@@ -1797,6 +1835,7 @@
   setTimeout(checkForUpdate, 60000);
   setInterval(checkForUpdate, UPDATE_CHECK);
   setInterval(maybeUpdate, 15000);
+  setInterval(maybeRefresh, 5000);
 
   // ----- Start -----
   if (VIEW) {
