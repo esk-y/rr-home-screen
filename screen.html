@@ -1102,7 +1102,7 @@
     if (c && callUi && callUi.id === c.id && c.state === 'live' && callUi.phase !== 'live' && callUi.phase !== 'countdown') return connected(c);
     // The call is gone on the backend - but only trust answers to questions asked after the call existed
     if (!c && callUi && callUi.id && callUi.since && asked && asked > callUi.since &&
-        callUi.phase !== 'ended' && callUi.phase !== 'starting') {
+        callUi.phase !== 'ended') {
       return ended(callUi.phase === 'calling' ? 'No answer' : 'Call ended');
     }
   }
@@ -1139,34 +1139,20 @@
     var f = data.family.filter(function (x) { return x.id === to; })[0];
     if (!f || callUi || helperUi || alarmUi || VIEW) return;
     stopReading(); clearTimers();
-    // A 3-second pause with a big Cancel, so a mistaken tap never rings anyone
-    callUi = { id: null, name: f.name, color: f.color, phase: 'starting' };
-    var left = 3;
-    function draw() {
-      overlay.hidden = false;
-      overlay.innerHTML = avatar(f.name, f.color, 'big') + '<h3>Calling ' + esc(f.name) + ' in ' + left + '…</h3>' +
-        '<p>Tap Cancel to stop.</p><button class="cancel" id="cancel">Cancel</button>';
-      $('cancel').onclick = function () {
-        clearTimers(); callUi = null; overlay.hidden = true; overlay.innerHTML = ''; renderMessages();
-      };
-    }
-    function step() {
-      left--;
-      if (left > 0) { draw(); later(step, 1000); return; }
-      callUi.phase = 'calling';
-      overlay.innerHTML = '<div class="ring">' + avatar(f.name, f.color, 'big') + '</div><h3>Calling ' + esc(f.name) + '…</h3><p>Waiting for ' + esc(f.name) + ' to answer.</p>' +
-        '<button class="cancel" id="cancel">Cancel</button>';
-      $('cancel').onclick = hangUp;
-      api({ a: 'call', to: to }).then(function (j) {
-        // Cancelled while the call was being set up: end it quietly, no alert
-        if (!callUi || callUi.phase !== 'calling') { api({ a: 'endcall', id: j.call.id }).catch(function () {}); return; }
-        callUi.id = j.call.id; callUi.since = Date.now();
-        sendAlert(j.alert);
-        poll();
-      }).catch(function () { ended('Could not call right now'); });
-    }
-    draw();
-    later(step, 1000);
+    // Rings straight away (Eric, 2026-12-26: the old 3-second pause slowed every call). A mistaken tap
+    // is undone with the big Cancel, which stays up until the call is answered.
+    var me = callUi = { id: null, name: f.name, color: f.color, phase: 'calling' };
+    overlay.hidden = false;
+    overlay.innerHTML = '<div class="ring">' + avatar(f.name, f.color, 'big') + '</div><h3>Calling ' + esc(f.name) + '…</h3><p>Waiting for ' + esc(f.name) + ' to answer.</p>' +
+      '<button class="cancel" id="cancel">Cancel</button>';
+    $('cancel').onclick = hangUp;
+    api({ a: 'call', to: to }).then(function (j) {
+      // Cancelled while the call was being set up: end it quietly, no alert
+      if (callUi !== me || me.phase !== 'calling') { api({ a: 'endcall', id: j.call.id }).catch(function () {}); return; }
+      callUi.id = j.call.id; callUi.since = Date.now();
+      sendAlert(j.alert);
+      poll();
+    }).catch(function () { if (callUi === me && me.phase === 'calling') ended('Could not call right now'); });
   }
 
   // ----- Live video (Daily). Our own simple screen: them full-size, a small picture of
@@ -1803,7 +1789,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-21.084920';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-26.103218';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
