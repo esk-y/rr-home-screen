@@ -139,10 +139,15 @@
   .tmquiet { font-size: 40px; font-weight: 700; padding: 10px 4px; }
 
   /* Messages: a card pops over the calendar, then shrinks to a strip until answered */
-  .mstrip { display: flex; align-items: center; gap: 16px; width: 100%; padding: 10px 18px 10px 10px; border-radius: 16px; cursor: pointer; text-align: left;
-    background: var(--s-call-soft); border: 3px solid var(--s-call); color: var(--s-ink); font: 800 32px var(--font); }
-  .mstrip .avatar { width: 52px; height: 52px; font-size: 24px; }
-  .mstrip .go { margin-left: auto; font-size: 28px; color: var(--s-call); white-space: nowrap; }
+  .mstrip { --glow: 255, 179, 0; display: flex; align-items: center; gap: 20px; width: 100%; padding: 14px 18px 14px 14px; border-radius: 20px; cursor: pointer; text-align: left;
+    background: #ffb300; border: 4px solid #8a5a00; color: #1f1500; font: 800 36px/1.15 var(--font); }
+  .mstrip .avatar { width: 64px; height: 64px; font-size: 30px; flex: none; }
+  .mstrip .go { margin-left: auto; padding: 12px 20px; border-radius: 14px; background: #1f1500; color: #fff; font-size: 28px; white-space: nowrap; }
+  .screen.night .mstrip { background: #d99a1e; border-color: #6b4700; }
+  /* A slow, gentle pulse while a message waits (not overnight) */
+  .mstrip.pulse { animation: waiting 2.4s ease-in-out infinite; }
+  @keyframes waiting { 0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(var(--glow), 0); } 50% { transform: scale(1.012); box-shadow: 0 0 0 9px rgba(var(--glow), .4); } }
+  @media (prefers-reduced-motion: reduce) { .mstrip.pulse { animation: none; } }
   .mcard { width: 860px; max-width: 860px; }
   .mcard .from { display: flex; align-items: center; gap: 16px; font-size: 32px; font-weight: 800; }
   .mcard .body { font-size: 46px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
@@ -604,46 +609,82 @@
     }).join('');
   }
 
-  // ----- Messages: a card pops over the calendar (and is read aloud), shrinks to a strip
-  //       after 10 minutes, and disappears once Rob or Rhonda taps a reply -----
-  var MSG_COLLAPSE = 10 * 60000;
+  // ----- Messages: a card pops over the calendar (and is read aloud), shrinks to a pulsing strip
+  //       after 10 minutes, and disappears once Rob or Rhonda taps a reply. Until then the card
+  //       comes back, with the chime and read aloud, every hour from 8 AM to 8 PM (Eric,
+  //       2026-12-26: they weren't noticing the strip) -----
+  var MSG_COLLAPSE = 10 * 60000, MSG_AGAIN = 60 * 60000;
+  var MSG_DAY_FROM = 8 * 60, MSG_AGAIN_UNTIL = 20 * 60;
   var replying = {}, msgUiKey = '', msgConfirmUntil = 0, msgShownAt = {};
   if (!VIEW) try { msgShownAt = JSON.parse(localStorage.getItem('rr_msg_shown') || '{}'); } catch (e) {}
-  function saveShown() { try { localStorage.setItem('rr_msg_shown', JSON.stringify(msgShownAt)); } catch (e) {} }
+  function saveShown() { try { localStorage.setItem('rr_msg_shown', JSON.stringify(msgShownAt)); localStorage.setItem('rr_msg_noticed', JSON.stringify(msgNoticed)); } catch (e) {} }
+  var msgNoticed = {};       // messages that have already brought the card up, even if queued behind an older one
+  if (!VIEW) try { msgNoticed = JSON.parse(localStorage.getItem('rr_msg_noticed') || '{}'); } catch (e) {}
 
   // Unanswered messages, oldest first
   function pendingMsgs() {
     return ((data && data.messages) || []).filter(function (m) { return !m.reply && !replying[m.id]; }).reverse();
   }
-  function isQuiet() { var n = pacific().mins; return n >= QUIET_FROM || n < QUIET_UNTIL; }
 
-  function announceMsg(m, withChime) {
+  // Messages sent overnight wait until 8 AM. One sent between 6 and 8 AM shows straight away.
+  function msgHeld(m, t, mins) {
+    if (mins >= QUIET_FROM || mins < QUIET_UNTIL) return true;
+    return mins < MSG_DAY_FROM && !!m.at && t - m.at > (mins - QUIET_UNTIL + 1) * 60000;
+  }
+  function msgAgainOk(mins) { return mins >= MSG_DAY_FROM && mins < MSG_AGAIN_UNTIL; }
+
+  function announceMsg(m, withChime, again) {
     stopReading();
     if (withChime) softChime();
-    setTimeout(function () { speak('New message from ' + m.from + '. ' + m.text); }, withChime ? 1300 : 0);
+    setTimeout(function () { speak((again ? 'You have a message waiting from ' : 'New message from ') + m.from + '. ' + m.text); }, withChime ? 1300 : 0);
+  }
+
+  // View-only copy: when the card would last have come up, if nobody has tapped it
+  function viewShownAt(m) {
+    var now = Date.now(), nowMins = pacific().mins, t = m.at, next;
+    var minsAt = function (x) { return (((nowMins - Math.floor((now - x) / 60000)) % 1440) + 1440) % 1440; };
+    while (t <= now && msgHeld(m, t, minsAt(t))) t += 60000;
+    if (t > now) return 0;
+    for (;;) {
+      next = t + MSG_AGAIN;
+      while (next <= now && !msgAgainOk(minsAt(next))) next += 60000;
+      if (next > now) return t;
+      t = next;
+    }
   }
 
   function renderMessages() {
     if (!data) return;
     if (VIEW) {
-      // The copy can't see what was tapped on the tablet, so it assumes each new message
-      // pops up when it arrives and shrinks to the strip 10 minutes later
+      // The copy can't see what was tapped on the tablet, so it works out when the card
+      // would have come up and assumes it shrank to the strip 10 minutes later
       msgShownAt = {};
-      (data.messages || []).forEach(function (x) { if (x.at) msgShownAt[x.id] = x.at; });
+      pendingMsgs().forEach(function (x) { var t = x.at && viewShownAt(x); if (t) msgShownAt[x.id] = t; });
       drawMessages(pendingMsgs());
       return;
     }
     var ids = {};
     (data.messages || []).forEach(function (x) { ids[x.id] = 1; });
     Object.keys(msgShownAt).forEach(function (k) { if (!ids[k]) delete msgShownAt[k]; });
+    Object.keys(msgNoticed).forEach(function (k) { if (!ids[k]) delete msgNoticed[k]; });
 
     var list = pendingMsgs(), m = list[0];
-    // A new message pops up with sound, unless it's night, a call is on, or a reminder is showing
-    if (m && !msgShownAt[m.id] && !isQuiet() && !callUi && !reminder && !helperUi && !invite && !alarmUi) {
-      msgShownAt[m.id] = Date.now();
-      saveShown();
-      closeTomorrow();
-      announceMsg(m, true);
+    // A message pops up with sound, unless it's night, a call is on, or a reminder is showing
+    if (m && !callUi && !reminder && !helperUi && !invite && !alarmUi) {
+      var now = Date.now(), mins = pacific().mins, shown = msgShownAt[m.id], away = now - (shown || 0) >= MSG_COLLAPSE;
+      var news = list.filter(function (x) { return !msgNoticed[x.id] && !msgHeld(x, now, mins); });
+      var first = !shown && (news.length > 0 || !msgHeld(m, now, mins));
+      // Bring a shrunk card back when another message arrives, or every hour (once any reading aloud ends)
+      var back = !!shown && away && !reading && ((news.length > 0) || (now - shown >= MSG_AGAIN && msgAgainOk(mins)));
+      if (first || back) {
+        msgShownAt[m.id] = now;
+        closeTomorrow();
+        announceMsg(m, true, back);
+      }
+      if (first || back || (news.length && shown && !away)) {
+        news.forEach(function (x) { msgNoticed[x.id] = 1; });
+        saveShown();
+      }
     }
     drawMessages(list);
   }
@@ -652,7 +693,8 @@
     if (Date.now() < msgConfirmUntil) return;
     var m = list[0];
     var open = !!(m && msgShownAt[m.id] && Date.now() - msgShownAt[m.id] < MSG_COLLAPSE);
-    var key = (m ? m.id : '') + '|' + open + '|' + list.length;
+    var mins = pacific().mins, pulse = mins >= MSG_DAY_FROM && mins < QUIET_FROM;
+    var key = (m ? m.id : '') + '|' + open + '|' + list.length + '|' + pulse;
     if (key === msgUiKey) return;
     msgUiKey = key;
     var strip = $('mstrip'), card = $('msgcard');
@@ -669,8 +711,8 @@
       card.hidden = false;
     } else {
       card.hidden = true; card.innerHTML = '';
-      strip.innerHTML = '<button class="mstrip">' + avatar(m.from, m.color) +
-        (list.length > 1 ? list.length + ' new messages' : 'Message from ' + esc(m.from)) + '<span class="go">Tap to read</span></button>';
+      strip.innerHTML = '<button class="mstrip' + (pulse ? ' pulse' : '') + '">' + avatar(m.from, m.color) +
+        '<span>' + (list.length > 1 ? list.length + ' messages waiting' : 'Message from ' + esc(m.from)) + '</span><span class="go">Tap to read</span></button>';
     }
     renderEvents();   // the strip changes how much room the calendar has
   }
@@ -1789,7 +1831,7 @@
   }
 
   // ----- Updates: when a newer copy of this page is published, reload into it at a quiet moment -----
-  var PAGE_VERSION = '2026-12-26.103218';            // publish_screen.py stamps this; a 'dev' copy never updates itself
+  var PAGE_VERSION = '2026-12-26.104200';            // publish_screen.py stamps this; a 'dev' copy never updates itself
   var UPDATE_CHECK = 5 * 60000;        // look for a newer copy every 5 minutes
   var newVersion = '';
   function updateTries(v) {
